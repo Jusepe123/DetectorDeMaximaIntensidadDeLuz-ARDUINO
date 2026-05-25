@@ -20,7 +20,6 @@ const int ldrEste          = A2;
 const int ldrSur           = A4;
 const int sensorVibracion  = A5;
 
-// ---------- ARREGLO DE TODOS LOS LEDs ----------
 const int TODOS_LEDS[] = {
   ledVerdeCentro, ledAzulDerArriba, ledAzulIzqArriba,
   ledRojoDerArriba, ledRojoIzqArriba, ledAzulIzqAbajo,
@@ -28,7 +27,7 @@ const int TODOS_LEDS[] = {
 };
 const int N_LEDS = 9;
 
-// ---------- LEDs barra diagonal (modo 1, de menor a mayor) ----------
+
 const int BARRA_DIAGONAL[] = {
   ledRojoIzqArriba, ledAzulIzqArriba, ledVerdeCentro,
   ledAzulDerAbajo, ledRojoDerAbajo
@@ -36,17 +35,15 @@ const int BARRA_DIAGONAL[] = {
 const int N_BARRA = 5;
 
 // ---------- PARÁMETROS AJUSTABLES ----------
-const float UMBRAL_LUX_EXTERNO = 50.0; //ESTA ES LA VARIABLE DEL UMBRAL 
-const float UMBRAL_EQUILIBRIO  = 30.0;
+const float UMBRAL_LUX_EXTERNO = 65.0;  
+const float UMBRAL_EQUILIBRIO  = 50.0;
 const float UMBRAL_LUX_MAXIMA  = 300.0;
 const float POT_LUX_MIN        = 80.0;
 const float POT_LUX_MAX        = 450.0;
 
-// Umbral ADC para considerar que hay vibración (SW-18010P en reposo da ~0)
-const int   UMBRAL_VIBRACION   = 900;
-// Tiempo que los LEDs permanecen parpadeando tras detectar vibración (ms)
+// (SW-18010P en reposo da ~1023)
+const int   UMBRAL_VIBRACION   = 1020;
 const unsigned long TIEMPO_ALERTA_VIB = 2000;
-// Velocidad del parpadeo en modo vibración (ms)
 const unsigned long PERIODO_VIB       = 120;
 
 // ---------- VARIABLES DE ESTADO ----------
@@ -61,15 +58,13 @@ bool estadoAlarma                = false;
 const unsigned long PERIODO_ALARMA = 150;
 
 // Variables modo vibración
-unsigned long tUltimaVibracion  = 0;   // momento de la última detección
+unsigned long tUltimaVibracion  = 0;  
 unsigned long tParpadeoVib      = 0;
 bool estadoVib                  = false;
 bool vibracionActiva            = false;
 
 unsigned long tUltimoBoton      = 0;
 const unsigned long DEBOUNCE    = 50;
-
-// ============================================================
 void setup() {
   Serial.begin(9600);
 
@@ -79,7 +74,6 @@ void setup() {
   }
 
   pinMode(botonModo, INPUT_PULLUP);
-  // A5 como entrada analógica (por defecto, no hace falta pinMode)
 
   Serial.println("=== PRIMER PARCIAL - SISTEMAS LOGICOS ===");
   Serial.println("Modo inicial: 0 - Busqueda de Intensidad Maxima");
@@ -88,29 +82,21 @@ void setup() {
   Serial.println(" lux");
 }
 
-// ============================================================
 void loop() {
-  // ---- Leer sensores de luz ----
   float luxNorte = leerLux(ldrNorte);
   float luxOeste = leerLux(ldrOeste);
   float luxEste  = leerLux(ldrEste);
   float luxSur   = leerLux(ldrSur);
   float luxMedia = (luxNorte + luxOeste + luxEste + luxSur) / 4.0;
-
-  // ---- Leer potenciómetro ----
   int   potRaw        = analogRead(potenciometro);
   float luxReferencia = map(potRaw, 0, 1023, (int)POT_LUX_MIN, (int)POT_LUX_MAX);
-
-  // ---- Leer sensor de vibración ----
   int vibRaw = analogRead(sensorVibracion);
-
-  // ---- Detectar pulsación del botón con debounce ----
   bool estadoBotonAct = digitalRead(botonModo);
   if (estadoBotonAnt == HIGH && estadoBotonAct == LOW) {
     unsigned long ahora = millis();
     if (ahora - tUltimoBoton > DEBOUNCE) {
       tUltimoBoton = ahora;
-      modo = (modo + 1) % 4;   // ahora cicla entre 0, 1, 2 y 3
+      modo = (modo + 1) % 4;   
       apagarTodos();
       vibracionActiva = false;
       Serial.print(">>> Cambio de modo: ");
@@ -119,7 +105,7 @@ void loop() {
   }
   estadoBotonAnt = estadoBotonAct;
 
-  // ---- Ejecutar modo activo ----
+
   switch (modo) {
     case 0: modoSeguidor(luxNorte, luxOeste, luxEste, luxSur, luxMedia); break;
     case 1: modoBarraIntensidad(luxMedia);                                break;
@@ -129,7 +115,7 @@ void loop() {
 
   imprimirConsola(luxNorte, luxOeste, luxEste, luxSur, luxMedia, luxReferencia, vibRaw);
 
-  delay(50);  // reducido a 50 ms para mayor sensibilidad a vibraciones
+  delay(50);  
 }
 
 // ============================================================
@@ -167,7 +153,6 @@ void modoSeguidor(float norte, float oeste, float este, float sur, float media) 
     digitalWrite(ledVerdeCentro, LOW);
 
     // -- Eje Norte–Sur --
-    // El color se decide por el sensor que "gana" en este eje
     if (diffNS > UMBRAL_EQUILIBRIO) {
       // Gana Norte → color según luxNorte
       bool rojoNorte = (norte >= 400.0);
@@ -259,36 +244,25 @@ void modoAlarma(float media, float luxRef) {
 }
 
 // ============================================================
-// MODO 3 — Detección de vibración (SW-18010P en A5)
+// MODO 3 — Detección de vibración
 // ============================================================
-// Lógica:
-//   - En reposo el sensor da valores cercanos a 0.
-//   - Cuando vibra, el valor ADC sube por encima de UMBRAL_VIBRACION.
-//   - Al detectar vibración se registra el momento (tUltimaVibracion)
-//     y se activa vibracionActiva.
-//   - Los LEDs parpadean durante TIEMPO_ALERTA_VIB ms desde la última
-//     detección. Si no hay nueva vibración en ese lapso, se apagan.
-//   - Esto evita que los LEDs destellen solo el instante exacto del golpe
-//     y da una alerta visible aunque la vibración sea muy breve.
-// ============================================================
+
 void modoVibracion(int vibRaw) {
   unsigned long ahora = millis();
-
-  // Detectar vibración
   if (vibRaw < UMBRAL_VIBRACION) {
     tUltimaVibracion = ahora;
     vibracionActiva  = true;
   }
 
-  // Mantener alerta durante TIEMPO_ALERTA_VIB tras la última detección
+  
   if (vibracionActiva) {
     if (ahora - tUltimaVibracion > TIEMPO_ALERTA_VIB) {
-      // Tiempo de alerta expirado → apagar y resetear
+      
       vibracionActiva = false;
       estadoVib       = false;
       apagarTodos();
     } else {
-      // Parpadear todos los LEDs
+      
       if (ahora - tParpadeoVib >= PERIODO_VIB) {
         tParpadeoVib = ahora;
         estadoVib    = !estadoVib;
@@ -298,7 +272,7 @@ void modoVibracion(int vibRaw) {
       }
     }
   } else {
-    // Sin vibración detectada → todos apagados, en espera
+    //espera
     apagarTodos();
   }
 }
